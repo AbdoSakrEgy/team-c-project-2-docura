@@ -1,20 +1,13 @@
 import { Injectable, type OnModuleInit } from '@nestjs/common';
 import { EventBus } from '../../common/events/event-bus';
-import { renderMailTemplate } from '../../mail/mail-templates';
 import { MailService, type MailMessage } from '../../mail/mail.module';
 import {
   AuthEventNames,
   type VerificationCodeIssuedEvent,
 } from './auth.events';
-import {
-  CODE_TTL_SECONDS,
-  VerificationCodesService,
-} from './verification-codes.service';
+import { VerificationCodesService } from './verification-codes.service';
 
-/**
- * Emails the verification code. Runs outside the request: if the email provider is
- * down, registration still succeeds and the bus retries (2s, 4s, 8s) before dead-lettering.
- */
+
 @Injectable()
 export class VerificationEmailConsumer implements OnModuleInit {
   constructor(
@@ -33,32 +26,43 @@ export class VerificationEmailConsumer implements OnModuleInit {
   }
 
   async handle({ payload }: VerificationCodeIssuedEvent): Promise<void> {
-    if (payload.purpose !== 'email_verification') return; // AUTH-4 sends its own email
+    if (payload.purpose !== 'email_verification') return; 
 
-    // Don't send a code that can't be used any more (replaced, used or expired while retrying).
     if (!(await this.codes.isLive(payload.codeId))) return;
 
     await this.mail.send(
-      await verificationEmail(payload.email, payload.name, payload.code),
+      verificationEmail(payload.email, payload.name, payload.code),
     );
   }
 }
 
-/** Built from src/mail/templates/verification-code.html and .txt. */
-export async function verificationEmail(
+function verificationEmail(
   to: string,
   name: string,
   code: string,
-): Promise<MailMessage> {
-  const values = {
-    name,
-    code,
-    expiresInMinutes: CODE_TTL_SECONDS / 60,
-    year: new Date().getFullYear(),
+): MailMessage {
+  const safeName = escapeHtml(name);
+  return {
+    to,
+    subject: 'Your DOCURA verification code',
+    text:
+      `Hi ${name},\n\nYour DOCURA verification code is ${code}.\n` +
+      `It expires in 3 minutes and can be used once.\n\n` +
+      `If you didn't create a DOCURA account, you can ignore this email.`,
+    html:
+      `<p>Hi ${safeName},</p>` +
+      `<p>Your DOCURA verification code is:</p>` +
+      `<p style="font-size:28px;font-weight:bold;letter-spacing:8px">${code}</p>` +
+      `<p>It expires in 3 minutes and can be used once.</p>` +
+      `<p>If you didn't create a DOCURA account, you can ignore this email.</p>`,
   };
-  const [html, text] = await Promise.all([
-    renderMailTemplate('verification-code.html', values),
-    renderMailTemplate('verification-code.txt', values),
-  ]);
-  return { to, subject: 'Your DOCURA verification code', html, text };
+}
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }

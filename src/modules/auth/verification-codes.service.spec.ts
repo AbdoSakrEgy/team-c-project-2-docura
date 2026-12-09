@@ -23,7 +23,6 @@ interface Row {
   invalidated: boolean;
 }
 
-/** In-memory stand-in for the repository, so the code rules run without a database. */
 class InMemoryCodes {
   rows: Row[] = [];
 

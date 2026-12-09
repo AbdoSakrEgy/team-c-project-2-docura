@@ -11,24 +11,14 @@ export const OTP_LIMITS = {
 
 const HOUR = 60 * 60;
 
-/**
- * BR-08 / D3 code-sending limits, kept in Redis so they survive restarts and are shared by
- * every app instance:
- *   - one code per 60 seconds per email
- *   - at most 3 resends after a registration
- *   - at most 5 codes per hour per email
- * If Redis is down it fails closed (no code is sent), so the limits can't be bypassed.
- */
+
 @Injectable()
 export class OtpRateLimiter {
   private readonly logger = new Logger(OtpRateLimiter.name);
 
   constructor(@Inject(REDIS) private readonly redis: RedisClient) {}
 
-  /**
-   * Call before sending a code. Throws 429 with a wait time when not allowed.
-   * 'first' = registration (starts a new resend count), 'resend' = Resend Code.
-   */
+
   async reserve(
     purpose: CodePurpose,
     email: string,
@@ -60,7 +50,6 @@ export class OtpRateLimiter {
         );
       }
 
-      // Atomic gate: of many parallel requests, only one gets through per 60 seconds.
       const gate = await this.redis.set(keys.cooldown, '1', {
         condition: 'NX',
         expiration: { type: 'EX', value: OTP_LIMITS.COOLDOWN_SECONDS },

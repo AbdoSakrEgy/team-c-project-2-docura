@@ -36,12 +36,6 @@ export class AuthService {
     private readonly events: EventBus,
   ) {}
 
-  /**
-   * Creates an unverified account (or resumes an abandoned one), emails a code and signs
-   * the user in. The tokens say emailVerified: false, so EmailVerifiedGuard still blocks
-   * holding a slot or booking (BR-07) until the email is verified.
-   * Responds with the tokens only.
-   */
   async register(dto: RegisterDto): Promise<AuthTokens> {
     const existing = await this.users.findByEmail(dto.email);
     if (existing?.emailVerifiedAt) throw AuthErrors.emailAlreadyRegistered();
@@ -57,10 +51,7 @@ export class AuthService {
         gender: dto.gender,
         passwordHash,
       });
-      if (!user) return null; // verified by someone else in the meantime
-
-      // Registering again replaces the password, so sessions started with the old
-      // details end: whoever registered this email before can't keep access.
+      if (!user) return null;
       if (!user.isNew) await this.sessions.endAll(tx, user.id);
 
       const issued = await this.codes.issue(tx, user.id, PURPOSE);
@@ -108,7 +99,7 @@ export class AuthService {
 
     const outcome = await this.db.transaction(async (tx) => {
       const check = await this.codes.consume(tx, user.id, PURPOSE, code);
-      if (!check.ok) return check; // commits, so the wrong attempt is counted
+      if (!check.ok) return check; 
 
       const verified = await this.users.markEmailVerified(tx, user.id);
       const tokens = await this.sessions.start(tx, {

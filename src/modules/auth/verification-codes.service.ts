@@ -21,11 +21,7 @@ export type CodeCheck =
 
 export type CodeFailure = Exclude<CodeCheck, { ok: true }>;
 
-/**
- * 4-digit codes for email verification (AUTH-2) and password reset (AUTH-4).
- * Only an HMAC of the code is stored, bound to the user and the purpose, so a
- * password-reset code can never verify an email (and the other way round).
- */
+
 @Injectable()
 export class VerificationCodesService {
   private readonly secret: string;
@@ -37,10 +33,6 @@ export class VerificationCodesService {
     this.secret = config.getOrThrow<string>('CODE_HASH_SECRET');
   }
 
-  /**
-   * Kills the user's unused code for this purpose and stores a new one.
-   * Call inside a transaction that has locked the user's row.
-   */
   async issue(
     tx: Transaction,
     userId: string,
@@ -57,10 +49,7 @@ export class VerificationCodesService {
     return { codeId: saved.id, code, expiresAt: saved.expiresAt };
   }
 
-  /**
-   * Checks a submitted code and uses it up when it is right. Never throws, so the
-   * transaction commits and a wrong attempt is always counted.
-   */
+
   async consume(
     tx: Transaction,
     userId: string,
@@ -96,7 +85,6 @@ export class VerificationCodesService {
     return { ok: true };
   }
 
-  /** True while the code can still be used. The email consumer checks before sending. */
   isLive(codeId: string): Promise<boolean> {
     return this.codes.isLive(codeId);
   }
