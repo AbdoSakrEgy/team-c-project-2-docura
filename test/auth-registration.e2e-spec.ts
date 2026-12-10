@@ -1,4 +1,6 @@
 import './support/test-env';
+import { randomUUID } from 'node:crypto';
+import { Controller, Get } from '@nestjs/common';
 import type {
   ExecutionContext,
   INestApplication,
@@ -15,7 +17,12 @@ import { MailService, type MailMessage } from '../src/mail/mail.module';
 import {
   AccessTokenGuard,
   EmailVerifiedGuard,
+  GuestAllowed,
 } from '../src/modules/auth/auth.guards';
+import { GuestAiQuotaService } from '../src/modules/auth/guest-ai-quota.service';
+import { GuestHistoryService } from '../src/modules/auth/guest-history.service';
+import { GuestPromotionService } from '../src/modules/auth/guest-promotion.service';
+import { GuestSessionsService } from '../src/modules/auth/guest-sessions.service';
 import { VerificationCodesService } from '../src/modules/auth/verification-codes.service';
 import { REDIS } from '../src/redis/redis.module';
 import { FakeRedis } from './support/fake-redis';
@@ -84,9 +91,26 @@ const person = (email: string, extra: Record<string, unknown> = {}) => ({
 
 jest.setTimeout(60_000);
 
+@Controller('auth-test')
+class AccessProbeController {
+  @Get('default')
+  privateRoute() {
+    return { allowed: true };
+  }
+
+  @Get('discovery')
+  @GuestAllowed()
+  publicDiscovery() {
+    return { allowed: true };
+  }
+}
+
 beforeAll(async () => {
   await resetTestDatabase();
-  const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
+  const moduleRef = await Test.createTestingModule({
+    imports: [AppModule],
+    controllers: [AccessProbeController],
+  })
     .overrideProvider(REDIS)
     .useValue(redis)
     .overrideProvider(MailService)
@@ -96,6 +120,7 @@ beforeAll(async () => {
   app = moduleRef.createNestApplication();
   app.useLogger(collector);
   await app.init();
+  await app.get(GuestPromotionService).onModuleDestroy(); // advance the worker explicitly
   db = new Client({ connectionString: testDatabaseUrl });
   await db.connect();
 });
@@ -534,7 +559,6 @@ describe('AUTH-2 registration and email verification', () => {
   });
 
   it('EmailVerifiedGuard blocks the registration token with EMAIL_NOT_VERIFIED', async () => {
-    const jwt = app.get(JwtService);
     const access = app.get(AccessTokenGuard, { strict: false });
     const verified = new EmailVerifiedGuard();
     const contextFor = (req: Record<string, unknown>) =>
@@ -565,9 +589,16 @@ describe('AUTH-2 registration and email verification', () => {
       response: { statusCode: 403, code: 'EMAIL_NOT_VERIFIED' },
     });
 
+    const result = await http()
+      .post('/api/auth/verify-email')
+      .send({
+        email: 'guarded@example.com',
+        code: await lastCode('guarded@example.com', 1),
+      })
+      .expect(200);
     const verifiedReq: Record<string, unknown> = {
       headers: {
-        authorization: `Bearer ${jwt.sign({ sub: 'u2', sid: 's2', emailVerified: true })}`,
+        authorization: `Bearer ${result.body.data.tokens.accessToken}`,
       },
     };
     await access.canActivate(contextFor(verifiedReq));
@@ -595,5 +626,195 @@ describe('AUTH-2 registration and email verification', () => {
     expect(joined).toContain(
       'auth.verification_code_issued published (eventId=',
     );
+  });
+});
+
+describe('AUTH-1 and AUTH-5 guest access and promotion', () => {
+  it('allows opted-in discovery and denies guests on routes protected by default', async () => {
+    const guest = await http().post('/api/auth/guest').expect(201);
+    await http().get('/auth-test/discovery').expect(200);
+    await http()
+      .get('/auth-test/discovery')
+      .set('x-guest-token', guest.body.guestToken)
+      .expect(200);
+    const restricted = await http()
+      .get('/auth-test/default')
+      .set('x-guest-token', guest.body.guestToken)
+      .expect(401);
+    expect(restricted.body).toMatchObject({
+      code: 'UNAUTHENTICATED',
+      details: { actions: ['SIGN_IN', 'SIGN_UP'] },
+    });
+    await http().get('/api/auth/guest/history').expect(401);
+  });
+
+  it('transfers guest history once after verification and hands back the exact booking choice', async () => {
+    const { guestToken } = (await http().post('/api/auth/guest').expect(201))
+      .body;
+    const guest = await app.get(GuestSessionsService).authenticate(guestToken);
+    const history = app.get(GuestHistoryService);
+    const historyOwner = { guestId: guest.id };
+    await history.rememberSearch(historyOwner, '  Heart   doctor ');
+    await history.rememberSearch(historyOwner, 'HEART doctor');
+    const conversation = await history.openConversation(historyOwner);
+    const messages = [
+      {
+        role: 'user' as const,
+        content: 'How do I prepare for a general checkup?',
+      },
+    ];
+    await history.appendMessages(historyOwner, conversation, messages);
+
+    const intent = {
+      doctorId: randomUUID(),
+      clinicId: randomUUID(),
+      startsAt: new Date(Date.now() + 86_400_000).toISOString(),
+    };
+    await http()
+      .put('/api/auth/guest/booking-intent')
+      .set('x-guest-token', guestToken)
+      .send(intent)
+      .expect(200);
+
+    const email = 'guest-promotion@example.com';
+    await http().post('/api/auth/register').send(person(email)).expect(201);
+    const response = await http()
+      .post('/api/auth/verify-email')
+      .set('x-guest-token', guestToken)
+      .send({ email, code: await lastCode(email, 1) })
+      .expect(200);
+    const { tokens, bookingResume } = response.body.data;
+    const authorization = `Bearer ${tokens.accessToken}`;
+    expect(bookingResume).toEqual({
+      intent,
+      status: 'AVAILABILITY_CHECK_REQUIRED',
+    });
+
+    const promotion = app.get(GuestPromotionService);
+    await promotion.processNext();
+    await http()
+      .post('/api/auth/guest/claim')
+      .set('authorization', authorization)
+      .set('x-guest-token', guestToken)
+      .expect(200, { bookingResume });
+    await promotion.processNext();
+    const patientHistory = await http()
+      .get('/api/auth/guest/history')
+      .set('authorization', authorization)
+      .expect(200);
+    expect(patientHistory.body.searches).toMatchObject([
+      { term: 'HEART doctor' },
+    ]);
+    expect(patientHistory.body.conversations).toMatchObject([
+      { id: conversation },
+    ]);
+    const detail = await http()
+      .get(`/api/auth/guest/history/conversations/${conversation}`)
+      .set('authorization', authorization)
+      .expect(200);
+    expect(detail.body.messages).toEqual(messages);
+    await http()
+      .get('/api/auth/guest/history')
+      .set('x-guest-token', guestToken)
+      .expect(401);
+
+    const otherEmail = 'guest-other-patient@example.com';
+    await http()
+      .post('/api/auth/register')
+      .send(person(otherEmail))
+      .expect(201);
+    const other = await http()
+      .post('/api/auth/verify-email')
+      .set('x-guest-token', guestToken)
+      .send({ email: otherEmail, code: await lastCode(otherEmail, 1) })
+      .expect(200);
+    expect(other.body.data.bookingResume).toBeUndefined();
+    const otherAuth = `Bearer ${other.body.data.tokens.accessToken}`;
+    await http()
+      .get(`/api/auth/guest/history/conversations/${conversation}`)
+      .set('authorization', otherAuth)
+      .expect(404);
+    await http()
+      .get('/api/auth/guest/history')
+      .set('authorization', otherAuth)
+      .expect(200, { searches: [], conversations: [] });
+
+    const nextGuest = (
+      await http()
+        .post('/api/auth/guest')
+        .set('x-guest-token', guestToken)
+        .expect(201)
+    ).body;
+    expect(nextGuest.guestToken).not.toBe(guestToken);
+    await http()
+      .get('/api/auth/guest/history')
+      .set('x-guest-token', nextGuest.guestToken)
+      .expect(200, { searches: [], conversations: [] });
+    const nextIdentity = await app
+      .get(GuestSessionsService)
+      .authenticate(nextGuest.guestToken);
+    expect(nextIdentity.deviceId).toBe(guest.deviceId);
+  });
+
+  it('merges into an existing patient, preserving duplicate terms and retrying a failed transfer', async () => {
+    const email = 'guest-existing-patient@example.com';
+    await http().post('/api/auth/register').send(person(email)).expect(201);
+    const verified = await http()
+      .post('/api/auth/verify-email')
+      .send({ email, code: await lastCode(email, 1) })
+      .expect(200);
+    const { user, tokens } = verified.body.data;
+    const authorization = `Bearer ${tokens.accessToken}`;
+    const history = app.get(GuestHistoryService);
+    const patient = { userId: user.id };
+    await history.rememberSearch(patient, 'Dentist');
+
+    const { guestToken } = (await http().post('/api/auth/guest').expect(201))
+      .body;
+    const guest = await app.get(GuestSessionsService).authenticate(guestToken);
+    await history.rememberSearch({ guestId: guest.id }, 'DENTIST');
+    await history.rememberSearch({ guestId: guest.id }, 'Neurology');
+
+    const failedOnce = jest
+      .spyOn(history, 'transfer')
+      .mockRejectedValueOnce(new Error('temporary failure'));
+    try {
+      await http()
+        .post('/api/auth/guest/claim')
+        .set('authorization', authorization)
+        .set('x-guest-token', guestToken)
+        .expect(200);
+      const promotion = app.get(GuestPromotionService);
+      await expect(promotion.processNext()).resolves.toBe(true);
+      expect(
+        (await history.read(patient)).searches.map(({ term }) => term),
+      ).toEqual(['Dentist']);
+      const { rows } = await db.query(
+        'UPDATE guest_promotion_outbox SET available_at = now() WHERE guest_id = $1 RETURNING attempts',
+        [guest.id],
+      );
+      expect(rows).toEqual([{ attempts: 1 }]);
+      await expect(promotion.processNext()).resolves.toBe(true);
+      await expect(promotion.processNext()).resolves.toBe(false);
+      expect(
+        (await history.read(patient)).searches.map(({ term }) => term).sort(),
+      ).toEqual(['Dentist', 'Neurology']);
+    } finally {
+      failedOnce.mockRestore();
+    }
+  });
+
+  it('blocks the eleventh guest AI message and isolates device allowances', async () => {
+    const quota = app.get(GuestAiQuotaService);
+    const guest = { id: randomUUID(), deviceId: randomUUID() };
+    for (let count = 0; count < 10; count++) {
+      await quota.reserveMessage(guest);
+    }
+    await expect(quota.reserveMessage(guest)).rejects.toMatchObject({
+      response: { code: 'GUEST_AI_LIMIT_REACHED' },
+    });
+    await expect(
+      quota.reserveMessage({ ...guest, deviceId: randomUUID() }),
+    ).resolves.toBeUndefined();
   });
 });

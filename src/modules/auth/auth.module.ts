@@ -3,13 +3,23 @@ import {
   Module,
   type NestModule,
 } from '@nestjs/common';
+import { APP_GUARD } from '@nestjs/core';
 import { ConfigService } from '@nestjs/config';
 import { JwtModule } from '@nestjs/jwt';
 import { CorrelationIdMiddleware } from '../../common/events/correlation-id';
 import { MailModule } from '../../mail/mail.module';
 import { AuthController } from './auth.controller';
-import { AccessTokenGuard, EmailVerifiedGuard } from './auth.guards';
+import {
+  AccessTokenGuard,
+  EmailVerifiedGuard,
+  RouteAccessGuard,
+} from './auth.guards';
 import { AuthService } from './auth.service';
+import { GuestAiQuotaService } from './guest-ai-quota.service';
+import { GuestController } from './guest.controller';
+import { GuestHistoryService } from './guest-history.service';
+import { GuestPromotionService } from './guest-promotion.service';
+import { GuestSessionsService } from './guest-sessions.service';
 import { OtpRateLimiter } from './otp-rate-limiter.service';
 import { SessionsRepository } from './repositories/sessions.repository';
 import { UsersRepository } from './repositories/users.repository';
@@ -28,7 +38,7 @@ import { VerificationEmailConsumer } from './verification-email.consumer';
       }),
     }),
   ],
-  controllers: [AuthController],
+  controllers: [AuthController, GuestController],
   providers: [
     AuthService,
     UsersRepository,
@@ -38,11 +48,19 @@ import { VerificationEmailConsumer } from './verification-email.consumer';
     OtpRateLimiter,
     SessionsService,
     VerificationEmailConsumer,
+    GuestAiQuotaService,
+    GuestHistoryService,
+    GuestPromotionService,
+    GuestSessionsService,
+    { provide: APP_GUARD, useClass: RouteAccessGuard },
     AccessTokenGuard,
     EmailVerifiedGuard,
   ],
   exports: [
     JwtModule,
+    GuestAiQuotaService,
+    GuestHistoryService,
+    GuestPromotionService,
     AccessTokenGuard,
     EmailVerifiedGuard,
     VerificationCodesService,
@@ -52,6 +70,8 @@ import { VerificationEmailConsumer } from './verification-email.consumer';
 })
 export class AuthModule implements NestModule {
   configure(consumer: MiddlewareConsumer): void {
-    consumer.apply(CorrelationIdMiddleware).forRoutes(AuthController);
+    consumer
+      .apply(CorrelationIdMiddleware)
+      .forRoutes(AuthController, GuestController);
   }
 }

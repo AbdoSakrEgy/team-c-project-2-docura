@@ -6,7 +6,7 @@
  *   config/.env.dev, so tests never touch your `docura` data.
  * - Secrets are throwaway test values; SMTP points nowhere (tests replace the mailer).
  */
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseEnv } from 'node:util';
 
@@ -15,8 +15,16 @@ export const TEST_DATABASE_NAME = 'docura_test';
 const ENV_FILE = join(__dirname, '..', '..', 'config', '.env.dev');
 
 // Jest gives each test file its own process.env, so read the file directly.
-const devUrl = parseEnv(readFileSync(ENV_FILE, 'utf8')).DATABASE_URL;
-if (!devUrl) throw new Error(`DATABASE_URL is missing from ${ENV_FILE}`);
+const devUrl =
+  process.env.DOCURA_TEST_DATABASE_URL ??
+  (existsSync(ENV_FILE)
+    ? parseEnv(readFileSync(ENV_FILE, 'utf8')).DATABASE_URL
+    : undefined);
+if (!devUrl) {
+  throw new Error(
+    `Set DOCURA_TEST_DATABASE_URL or configure DATABASE_URL in ${ENV_FILE}`,
+  );
+}
 
 const withDatabase = (name: string): string => {
   const url = new URL(devUrl);

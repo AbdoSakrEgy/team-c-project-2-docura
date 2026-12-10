@@ -2,11 +2,21 @@ import {
   type CanActivate,
   type ExecutionContext,
   Injectable,
+  SetMetadata,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
+import { Reflector } from '@nestjs/core';
+import { and, eq, isNull } from 'drizzle-orm';
 import type { Request } from 'express';
+import { z } from 'zod';
+import { type Database, InjectDb } from '../../database/database.module';
+import { userSessions, users } from '../../database/schema';
 import { AuthErrors } from './auth.errors';
-import type { AccessTokenPayload } from './sessions.service';
+import {
+  GUEST_TOKEN_HEADER,
+  type GuestIdentity,
+  GuestSessionsService,
+} from './guest-sessions.service';
 
 export interface AuthUser {
   userId: string;
@@ -14,31 +24,58 @@ export interface AuthUser {
   emailVerified: boolean;
 }
 
-type AuthRequest = Request & { user?: AuthUser };
+export type AuthRequest = Request & { user?: AuthUser; guest?: GuestIdentity };
+
+const ACCESS_LEVEL = Symbol('access-level');
+type AccessLevel = 'public' | 'guest';
+const accessTokenClaims = z.object({
+  sub: z.uuid(),
+  sid: z.uuid(),
+  emailVerified: z.boolean(),
+});
+
+export const Public = () => SetMetadata(ACCESS_LEVEL, 'public');
+export const GuestAllowed = () => SetMetadata(ACCESS_LEVEL, 'guest');
 
 @Injectable()
 export class AccessTokenGuard implements CanActivate {
-  constructor(private readonly jwt: JwtService) {}
+  constructor(
+    private readonly jwt: JwtService,
+    @InjectDb() private readonly db: Database,
+  ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const request = context.switchToHttp().getRequest<AuthRequest>();
     const [scheme, token] = (request.headers.authorization ?? '').split(' ');
     if (scheme !== 'Bearer' || !token) throw AuthErrors.unauthenticated();
 
+    let payload: z.output<typeof accessTokenClaims>;
     try {
-      const payload = await this.jwt.verifyAsync<AccessTokenPayload>(token);
-      request.user = {
-        userId: payload.sub,
-        sessionId: payload.sid,
-        emailVerified: payload.emailVerified,
-      };
-      return true;
+      payload = accessTokenClaims.parse(await this.jwt.verifyAsync(token));
     } catch {
       throw AuthErrors.unauthenticated();
     }
+
+    const [session] = await this.db
+      .select({ emailVerifiedAt: users.emailVerifiedAt })
+      .from(userSessions)
+      .innerJoin(users, eq(users.id, userSessions.userId))
+      .where(
+        and(
+          eq(userSessions.id, payload.sid),
+          eq(userSessions.userId, payload.sub),
+          isNull(userSessions.revokedAt),
+        ),
+      );
+    if (!session) throw AuthErrors.unauthenticated();
+    request.user = {
+      userId: payload.sub,
+      sessionId: payload.sid,
+      emailVerified: payload.emailVerified && session.emailVerifiedAt !== null,
+    };
+    return true;
   }
 }
-
 
 @Injectable()
 export class EmailVerifiedGuard implements CanActivate {
@@ -46,6 +83,36 @@ export class EmailVerifiedGuard implements CanActivate {
     const { user } = context.switchToHttp().getRequest<AuthRequest>();
     if (!user) throw AuthErrors.unauthenticated();
     if (!user.emailVerified) throw AuthErrors.emailNotVerified();
+    return true;
+  }
+}
+
+@Injectable()
+export class RouteAccessGuard implements CanActivate {
+  constructor(
+    private readonly reflector: Reflector,
+    private readonly accessToken: AccessTokenGuard,
+    private readonly emailVerified: EmailVerifiedGuard,
+    private readonly guests: GuestSessionsService,
+  ) {}
+
+  async canActivate(context: ExecutionContext): Promise<boolean> {
+    const level = this.reflector.getAllAndOverride<AccessLevel>(ACCESS_LEVEL, [
+      context.getHandler(),
+      context.getClass(),
+    ]);
+    if (level === 'public') return true;
+
+    const request = context.switchToHttp().getRequest<AuthRequest>();
+    if (request.headers.authorization)
+      await this.accessToken.canActivate(context);
+
+    if (level !== 'guest') return this.emailVerified.canActivate(context);
+
+    const token = request.header(GUEST_TOKEN_HEADER);
+    if (!request.user?.emailVerified && token) {
+      request.guest = await this.guests.authenticate(token);
+    }
     return true;
   }
 }

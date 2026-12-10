@@ -12,6 +12,7 @@ import type {
   ResendVerificationCodeDto,
   VerifyEmailDto,
 } from './dto/registration.dto';
+import { GuestPromotionService } from './guest-promotion.service';
 import { OTP_LIMITS, OtpRateLimiter } from './otp-rate-limiter.service';
 import { UsersRepository } from './repositories/users.repository';
 import { type AuthTokens, SessionsService } from './sessions.service';
@@ -34,6 +35,7 @@ export class AuthService {
     private readonly limiter: OtpRateLimiter,
     private readonly sessions: SessionsService,
     private readonly events: EventBus,
+    private readonly guestPromotion: GuestPromotionService,
   ) {}
 
   async register(dto: RegisterDto): Promise<AuthTokens> {
@@ -92,21 +94,26 @@ export class AuthService {
     return this.codeSentResponse(issued.user.email, issued.code.expiresAt);
   }
 
-  async verifyEmail({ email, code }: VerifyEmailDto) {
+  async verifyEmail({ email, code }: VerifyEmailDto, guestToken?: string) {
     const user = await this.users.findByEmail(email);
     if (!user) throw AuthErrors.codeNoLongerValid();
     if (user.emailVerifiedAt) throw AuthErrors.emailAlreadyVerified();
 
     const outcome = await this.db.transaction(async (tx) => {
       const check = await this.codes.consume(tx, user.id, PURPOSE, code);
-      if (!check.ok) return check; 
+      if (!check.ok) return check;
 
       const verified = await this.users.markEmailVerified(tx, user.id);
       const tokens = await this.sessions.start(tx, {
         id: verified.id,
         emailVerified: true,
       });
-      return { ok: true as const, user: verified, tokens };
+      const bookingResume = await this.guestPromotion.claim(
+        tx,
+        verified.id,
+        guestToken,
+      );
+      return { ok: true as const, user: verified, tokens, bookingResume };
     });
     if (!outcome.ok) throw codeFailureError(outcome);
 
@@ -119,7 +126,11 @@ export class AuthService {
     return {
       code: 'EMAIL_VERIFIED',
       message: 'Your email has been verified',
-      data: { user: toPublicUser(outcome.user), tokens: outcome.tokens },
+      data: {
+        user: toPublicUser(outcome.user),
+        tokens: outcome.tokens,
+        ...(outcome.bookingResume && { bookingResume: outcome.bookingResume }),
+      },
     };
   }
 
