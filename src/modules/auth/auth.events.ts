@@ -1,0 +1,31 @@
+import type { DomainEvent } from '../../common/events/event-bus';
+import type { CodePurpose } from '../../database/schema';
+
+export const AuthEventNames = {
+  userRegistered: 'user.registered',
+  verificationCodeIssued: 'auth.verification_code_issued',
+  emailVerified: 'user.email_verified',
+} as const;
+
+export type UserRegisteredEvent = DomainEvent<
+  typeof AuthEventNames.userRegistered,
+  { userId: string }
+>;
+
+export type VerificationCodeIssuedEvent = DomainEvent<
+  typeof AuthEventNames.verificationCodeIssued,
+  {
+    userId: string;
+    codeId: string;
+    purpose: CodePurpose;
+    email: string;
+    name: string;
+    code: string;
+    expiresAt: string;
+  }
+>;
+
+export type EmailVerifiedEvent = DomainEvent<
+  typeof AuthEventNames.emailVerified,
+  { userId: string; verifiedAt: string }
+>;

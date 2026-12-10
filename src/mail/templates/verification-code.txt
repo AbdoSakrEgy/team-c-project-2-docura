@@ -1,0 +1,21 @@
+DOCURA - Doctor appointments, made simple
+
+Hi {{name}},
+
+Welcome to DOCURA. Your DOCURA verification code is {{code}}.
+
+Enter it in the app to verify your email and activate your patient account.
+It expires in {{expiresInMinutes}} minutes and can only be used once.
+
+Once your email is verified, you can:
+  - Book appointments with doctors and clinics
+  - Keep track of your visits in My Bookings
+  - Save your favorite doctors
+  - Send your health questions to Ask a Doctor
+
+Keep this code private. DOCURA staff, doctors and clinics will never ask you for it.
+If you didn't create a DOCURA account, you can safely ignore this email.
+
+In a medical emergency, don't wait for an appointment: call 123 for an ambulance.
+
+This is an automated message from DOCURA. Please don't reply.
