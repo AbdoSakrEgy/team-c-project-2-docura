@@ -21,7 +21,6 @@ export interface AuthTokens {
 export const hashRefreshToken = (token: string): string =>
   createHash('sha256').update(token).digest('hex');
 
-
 @Injectable()
 export class SessionsService {
   private readonly accessTtlSeconds: number;
@@ -32,13 +31,16 @@ export class SessionsService {
     private readonly sessions: SessionsRepository,
     config: ConfigService,
   ) {
-
     this.accessTtlSeconds = Number(
       config.getOrThrow<string>('JWT_ACCESS_TTL_SECONDS'),
     );
     this.refreshTtlDays = Number(
       config.getOrThrow<string>('JWT_REFRESH_TTL_DAYS'),
     );
+  }
+
+  endAll(db: DbOrTx, userId: string): Promise<number> {
+    return this.sessions.revokeAllForUser(db, userId);
   }
 
   async start(

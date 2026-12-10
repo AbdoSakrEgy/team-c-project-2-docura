@@ -89,14 +89,44 @@ export const AuthErrors = {
     new AppException(
       HttpStatus.UNAUTHORIZED,
       'UNAUTHENTICATED',
-      'Please sign in to continue.',
+      'Please sign in or create an account to continue.',
+      { details: { actions: ['SIGN_IN', 'SIGN_UP'] } },
+    ),
+
+  invalidGuestSession: () =>
+    new AppException(
+      HttpStatus.UNAUTHORIZED,
+      'GUEST_SESSION_REQUIRED',
+      'Please start or resume a guest session.',
+    ),
+
+  slotElapsed: () =>
+    new AppException(
+      HttpStatus.CONFLICT,
+      'SLOT_UNAVAILABLE',
+      'The selected time has already passed.',
+    ),
+
+  guestAiLimitReached: (retryAfterSeconds: number) =>
+    new AppException(
+      HttpStatus.TOO_MANY_REQUESTS,
+      'GUEST_AI_LIMIT_REACHED',
+      'The guest AI message limit for today has been reached.',
+      { details: { retryAfterSeconds } },
+    ),
+
+  conversationNotFound: () =>
+    new AppException(
+      HttpStatus.NOT_FOUND,
+      'CONVERSATION_NOT_FOUND',
+      'Conversation not found.',
     ),
 
   emailNotVerified: () =>
     new AppException(
       HttpStatus.FORBIDDEN,
       'EMAIL_NOT_VERIFIED',
-      'Please verify your email address to book an appointment.',
+      'Please verify your email address to continue.',
       { details: { action: 'VERIFY_EMAIL' } },
     ),
 };
