@@ -4,6 +4,7 @@ import { JwtService } from '@nestjs/jwt';
 import { createHash, randomBytes } from 'node:crypto';
 import type { DbOrTx } from '../../database/database.module';
 import { SessionsRepository } from './repositories/sessions.repository';
+import type { Transaction } from '../../database/database.module';
 
 export interface AccessTokenPayload {
   sub: string;
@@ -69,5 +70,13 @@ export class SessionsService {
       refreshToken,
       refreshTokenExpiresAt: refreshTokenExpiresAt.toISOString(),
     };
+  }
+
+  async revokeAllForUser(tx: Transaction, userId: string): Promise<number> {
+    return this.sessions.revokeAllForUser(tx, userId);
+  }
+
+  async isActive(sessionId: string, userId: string): Promise<boolean> {
+    return this.sessions.isActiveForUser(sessionId, userId);
   }
 }

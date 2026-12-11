@@ -2,6 +2,14 @@ import { Body, Controller, HttpCode, HttpStatus, Post } from '@nestjs/common';
 import { ZodValidationPipe } from '../../common/pipes/zod.pipe';
 import { AuthService } from './auth.service';
 import {
+  type ForgotPasswordDto,
+  forgotPasswordSchema,
+  type ResetPasswordDto,
+  resetPasswordSchema,
+  type VerifyResetOtpDto,
+  verifyResetOtpSchema,
+} from './dto/password-reset.dto';
+import {
   type RegisterDto,
   registerSchema,
   type ResendVerificationCodeDto,
@@ -34,5 +42,29 @@ export class AuthController {
     dto: ResendVerificationCodeDto,
   ) {
     return this.auth.resendVerificationCode(dto);
+  }
+
+  @Post('forgot-password')
+  @HttpCode(HttpStatus.OK)
+  forgotPassword(
+    @Body(new ZodValidationPipe(forgotPasswordSchema)) dto: ForgotPasswordDto,
+  ) {
+    return this.auth.forgotPassword(dto);
+  }
+
+  @Post('verify-reset-otp')
+  @HttpCode(HttpStatus.OK)
+  verifyResetOtp(
+    @Body(new ZodValidationPipe(verifyResetOtpSchema)) dto: VerifyResetOtpDto,
+  ) {
+    return this.auth.verifyResetOtp(dto);
+  }
+
+  @Post('reset-password')
+  @HttpCode(HttpStatus.OK)
+  resetPassword(
+    @Body(new ZodValidationPipe(resetPasswordSchema)) dto: ResetPasswordDto,
+  ) {
+    return this.auth.resetPassword(dto);
   }
 }

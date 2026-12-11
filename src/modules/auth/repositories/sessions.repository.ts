@@ -1,10 +1,12 @@
 import { Injectable } from '@nestjs/common';
 import { and, eq, isNull, sql } from 'drizzle-orm';
-import type { DbOrTx } from '../../../database/database.module';
+import { type Database, type DbOrTx, InjectDb } from '../../../database/database.module';
 import { refreshTokens, userSessions } from '../../../database/schema';
 
 @Injectable()
 export class SessionsRepository {
+  constructor(@InjectDb() private readonly db: Database) {}
+
   /** Ends every active session of the user. Returns how many were ended. */
   async revokeAllForUser(db: DbOrTx, userId: string): Promise<number> {
     const ended = await db
@@ -15,6 +17,25 @@ export class SessionsRepository {
       )
       .returning({ id: userSessions.id });
     return ended.length;
+  }
+
+  async isActiveForUser(
+    sessionId: string,
+    userId: string,
+    db: DbOrTx = this.db,
+  ): Promise<boolean> {
+    const [row] = await db
+      .select({ id: userSessions.id })
+      .from(userSessions)
+      .where(
+        and(
+          eq(userSessions.id, sessionId),
+          eq(userSessions.userId, userId),
+          isNull(userSessions.revokedAt),
+        ),
+      )
+      .limit(1);
+    return row !== undefined;
   }
 
   async createSession(db: DbOrTx, userId: string): Promise<string> {

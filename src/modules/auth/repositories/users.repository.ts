@@ -38,6 +38,52 @@ export class UsersRepository {
     return user;
   }
 
+  async findAuthByEmail(
+    email: string,
+  ): Promise<
+    | {
+        id: string;
+        name: string;
+        email: string;
+        passwordHash: string;
+        emailVerifiedAt: Date | null;
+      }
+    | undefined
+  > {
+    const [user] = await this.db
+      .select({
+        id: users.id,
+        name: users.name,
+        email: users.email,
+        passwordHash: users.passwordHash,
+        emailVerifiedAt: users.emailVerifiedAt,
+      })
+      .from(users)
+      .where(eq(users.email, email))
+      .limit(1);
+    return user;
+  }
+
+  async findAuthByIdForUpdate(
+    tx: Transaction,
+    userId: string,
+  ): Promise<
+    | { id: string; name: string; email: string; passwordHash: string }
+    | undefined
+  > {
+    const [user] = await tx
+      .select({
+        id: users.id,
+        name: users.name,
+        email: users.email,
+        passwordHash: users.passwordHash,
+      })
+      .from(users)
+      .where(eq(users.id, userId))
+      .for('update');
+    return user;
+  }
+
   async saveUnverified(
     tx: DbOrTx,
     details: UnverifiedUserDetails,
@@ -87,5 +133,16 @@ export class UsersRepository {
       .where(eq(users.id, userId))
       .returning();
     return user;
+  }
+
+  async updatePasswordHash(
+    tx: DbOrTx,
+    userId: string,
+    passwordHash: string,
+  ): Promise<void> {
+    await tx
+      .update(users)
+      .set({ passwordHash })
+      .where(eq(users.id, userId));
   }
 }

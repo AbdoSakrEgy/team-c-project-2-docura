@@ -89,6 +89,14 @@ export class VerificationCodesService {
     return this.codes.isLive(codeId);
   }
 
+  async invalidateLive(
+    tx: Transaction,
+    userId: string,
+    purpose: CodePurpose,
+  ): Promise<void> {
+    await this.codes.invalidateLive(tx, userId, purpose);
+  }
+
   private hash(userId: string, purpose: CodePurpose, code: string): string {
     return createHmac('sha256', this.secret)
       .update(`${purpose}:${userId}:${code}`)

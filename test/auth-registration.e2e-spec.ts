@@ -1,4 +1,4 @@
-import './support/test-env';
+﻿import './support/test-env';
 import type {
   ExecutionContext,
   INestApplication,
@@ -565,13 +565,17 @@ describe('AUTH-2 registration and email verification', () => {
       response: { statusCode: 403, code: 'EMAIL_NOT_VERIFIED' },
     });
 
-    const verifiedReq: Record<string, unknown> = {
+    // A token whose session does not exist / is not active must be rejected by AccessTokenGuard.
+    const missingSessionReq: Record<string, unknown> = {
       headers: {
-        authorization: `Bearer ${jwt.sign({ sub: 'u2', sid: 's2', emailVerified: true })}`,
+        authorization: `Bearer ${jwt.sign({ sub: 'u2', sid: '00000000-0000-0000-0000-000000000000', emailVerified: true })}`,
       },
     };
-    await access.canActivate(contextFor(verifiedReq));
-    expect(verified.canActivate(contextFor(verifiedReq))).toBe(true);
+    await expect(
+      access.canActivate(contextFor(missingSessionReq)),
+    ).rejects.toMatchObject({
+      response: { statusCode: 401, code: 'UNAUTHENTICATED' },
+    });
 
     await expect(
       access.canActivate(
@@ -597,3 +601,4 @@ describe('AUTH-2 registration and email verification', () => {
     );
   });
 });
+

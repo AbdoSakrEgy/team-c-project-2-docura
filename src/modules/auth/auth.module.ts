@@ -11,6 +11,7 @@ import { AuthController } from './auth.controller';
 import { AccessTokenGuard, EmailVerifiedGuard } from './auth.guards';
 import { AuthService } from './auth.service';
 import { OtpRateLimiter } from './otp-rate-limiter.service';
+import { PasswordResetAuthorizationsRepository } from './repositories/password-reset-authorizations.repository';
 import { SessionsRepository } from './repositories/sessions.repository';
 import { UsersRepository } from './repositories/users.repository';
 import { VerificationCodesRepository } from './repositories/verification-codes.repository';
@@ -33,6 +34,7 @@ import { VerificationEmailConsumer } from './verification-email.consumer';
     AuthService,
     UsersRepository,
     VerificationCodesRepository,
+    PasswordResetAuthorizationsRepository,
     SessionsRepository,
     VerificationCodesService,
     OtpRateLimiter,
